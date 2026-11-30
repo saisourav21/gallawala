@@ -32,13 +32,19 @@ create table if not exists public.inventory (
   unique(shop_id, item_name)
 );
 create table if not exists public.sales (
-  id uuid primary key default gen_random_uuid(), shop_id uuid not null references public.shops(id) on delete cascade,
+  id uuid primary key default gen_random_uuid(), bill_id uuid not null default gen_random_uuid(), shop_id uuid not null references public.shops(id) on delete cascade,
   item_name text not null, quantity numeric not null, price numeric not null, total numeric not null, created_at timestamptz not null default now()
 );
--- Atomic sale persistence: insert each line and decrement stock (creating unknown items at zero stock first).
+-- Add a stable bill identifier when upgrading an existing sales table.
+alter table public.sales add column if not exists bill_id uuid default gen_random_uuid();
+update public.sales set bill_id = gen_random_uuid() where bill_id is null;
+alter table public.sales alter column bill_id set not null;
+create index if not exists sales_bill_id_idx on public.sales(bill_id);
+-- Atomic sale persistence: group each confirmed draft under one bill id, insert its lines,
+-- and decrement stock (creating unknown items at zero stock first).
 create or replace function public.confirm_sale(p_shop_id uuid, p_items jsonb) returns jsonb
 language plpgsql security definer set search_path = public as $$
-declare row_item jsonb; nm text; qty numeric; unit_price numeric; inv_id uuid;
+declare row_item jsonb; nm text; qty numeric; unit_price numeric; inv_id uuid; new_bill_id uuid := gen_random_uuid();
 begin
   for row_item in select * from jsonb_array_elements(p_items) loop
     nm := trim(row_item->>'item_name'); qty := (row_item->>'quantity')::numeric; unit_price := (row_item->>'price')::numeric;
@@ -49,9 +55,9 @@ begin
     else
       update inventory set price = unit_price, stock_quantity = stock_quantity - qty where id = inv_id;
     end if;
-    insert into sales(shop_id, item_name, quantity, price, total) values (p_shop_id, nm, qty, unit_price, qty * unit_price);
+    insert into sales(shop_id, bill_id, item_name, quantity, price, total) values (p_shop_id, new_bill_id, nm, qty, unit_price, qty * unit_price);
   end loop;
-  return jsonb_build_object('ok', true);
+  return jsonb_build_object('ok', true, 'bill_id', new_bill_id);
 end $$;
 revoke all on function public.confirm_sale(uuid, jsonb) from public, anon, authenticated;
 grant execute on function public.confirm_sale(uuid, jsonb) to service_role;

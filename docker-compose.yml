@@ -1,0 +1,14 @@
+services:
+  gallawala:
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_DEMO_MODE: "true"
+    ports:
+      - "3000:3000"
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:-local-demo-only-secret-change-for-deployment}
+      NEXT_PUBLIC_DEMO_MODE: "true"
